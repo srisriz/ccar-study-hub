@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study Hub admin</title>
+<script src="/auth.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f5f7;--surface:#fff;--ink:#18212f;--muted:#5b6678;--line:#d9dee6;--teal:#1d5a73;--good:#1e7b4a;--bad:#b3261e;--display:"Source Serif 4",Georgia,serif;--body:"IBM Plex Sans",system-ui,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#11161e;--surface:#19202b;--ink:#e7ebf1;--muted:#9aa5b5;--line:#2c3644;--teal:#6fb3cf;--good:#5cc48b;--bad:#f2b8b5;color-scheme:dark}}
+*{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body)}
+.wrap{max-width:640px;margin:0 auto;padding:32px 16px;display:flex;flex-direction:column;gap:20px}
+h1,h2{font-family:var(--display);margin:0;line-height:1.2}h1{font-size:1.9rem}h2{font-size:1.2rem}p{margin:0}.muted{color:var(--muted)}.small{font-size:.875rem}
+.card{display:flex;flex-direction:column;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}
+label{display:flex;flex-direction:column;gap:4px;font-weight:500;font-size:.9rem}
+input{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button,a.btn{font:inherit;font-weight:600;padding:10px 14px;border-radius:8px;border:0;background:var(--teal);color:#fff;cursor:pointer;min-height:44px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+@media (prefers-color-scheme:dark){button,a.btn{color:#0d1a20}}
+button:disabled{opacity:.5;cursor:wait}
+ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.ok{color:var(--good)}.err{color:var(--bad)}[hidden]{display:none!important}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+</style></head>
+<body><main class="wrap">
+<a class="small" href="/" style="color:var(--teal)">← Study Hub</a>
+<header style="display:flex;flex-direction:column;gap:6px"><h1>Add a user</h1>
+<p class="muted">New users can open the CCAR-P study kit: notes, flashcards, drills and every original mock. The Bandorini kit and Mock 13 are third-party papers and stay visible to you only.</p></header>
+<p id="gate" class="card" hidden>Sign in to the Study Hub with your own account to use this page.</p>
+<form class="card" id="f" hidden autocomplete="off">
+<label>Username<input id="u" required autocapitalize="none" spellcheck="false" autocomplete="off"></label>
+<label>Password<input id="p" type="password" required autocomplete="new-password"></label>
+<label>Email (optional, for the welcome email)<input id="e" type="email" autocomplete="off"></label>
+<button type="submit" id="go">Create user file</button>
+<p class="small" id="msg" role="status"></p>
+</form>
+<section class="card" id="done" hidden>
+<h2>Nearly done</h2>
+<ol class="small">
+<li>Your browser has saved <strong id="fname"></strong> to Downloads. Leave it there.</li>
+<li>Tell Claude it's downloaded. Claude adds it to the site and publishes it.</li>
+<li>Send the welcome email. It has the sign-in link and username; give the password separately.</li>
+</ol>
+<div class="row"><a class="btn" id="mail" href="#">Draft welcome email</a><button type="button" id="again">Add another user</button></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), A=CCXAuth.admin;
+const K0=CCXAuth.signedIn()?A.ownerKey():null;
+if(!K0){$("gate").hidden=false}else{$("f").hidden=false}
+async function gunzipIf(b){if(b[0]===0x1f&&b[1]===0x8b)return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());return b}
+async function gzip(b){return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer())}
+async function sharedKey(files){
+  const r=await fetch("/ks.bin",{cache:"no-store"});
+  if(r.ok)return A.unseal(K0,await r.arrayBuffer());
+  if(r.status!==404)throw "network";
+  const ks=crypto.getRandomValues(new Uint8Array(32));files.push({path:"ks.bin",bytes:await A.seal(K0,ks)});return ks}
+async function sharedBank(ks){
+  const parts=await Promise.all(Array.from({length:8},(_,i)=>fetch("/ccar-p/d."+i,{cache:"no-store"}).then(r=>{if(!r.ok)throw "network";return r.arrayBuffer()})));
+  const all=new Uint8Array(parts.reduce((a,x)=>a+x.byteLength,0));let o=0;for(const x of parts){all.set(new Uint8Array(x),o);o+=x.byteLength}
+  const data=JSON.parse(new TextDecoder().decode(await gunzipIf(await A.unseal(K0,all))));
+  // Mock 13 is a third-party paper: keep its slot so mock numbers stay the same, but leave it empty.
+  if(data.bank[12])data.bank[12]=[];
+  if(data.study&&data.study.mockTitles)delete data.study.mockTitles[12];
+  return A.seal(ks,await gzip(new TextEncoder().encode(JSON.stringify(data))))}
+function download(name,obj){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:"application/json"}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
+$("f").onsubmit=async ev=>{ev.preventDefault();const user=$("u").value.trim(),pass=$("p").value,email=$("e").value.trim();
+  if(!/^[A-Za-z0-9._-]{2,40}$/.test(user)){$("msg").className="small err";$("msg").textContent="Use 2–40 letters, numbers, dots, dashes or underscores for the username.";return}
+  if(pass.length<8){$("msg").className="small err";$("msg").textContent="Use a password of at least 8 characters.";return}
+  $("go").disabled=true;$("msg").className="small";$("msg").textContent="Encrypting… this takes a few seconds.";
+  try{const files=[];const ks=await sharedKey(files);
+    files.push({path:"ccar-p/s.bin",bytes:await sharedBank(ks)});
+    const uf=await A.userFile(user,pass,{k:A.b64(ks),n:user});files.push(uf);
+    const name=`study-hub-user-${user.toLowerCase()}.json`;
+    download(name,{kind:"ccx-user-bundle",user,created:new Date().toISOString(),files:files.map(f=>({path:f.path,b64:A.b64(f.bytes)}))});
+    $("p").value="";$("f").hidden=true;$("done").hidden=false;$("fname").textContent=name;
+    const site=location.origin+"/";
+    $("mail").href="mailto:"+encodeURIComponent(email)+"?subject="+encodeURIComponent("Your CCAR Study Hub account")+"&body="+encodeURIComponent(`Hi ${user},\n\nI've set you up on my CCAR-P study site. It has notes for all seven exam domains, flashcards, domain drills and timed mock exams.\n\nSign in here: ${site}\nUsername: ${user}\nI'll send your password separately.\n\nYour scores and progress are saved in the browser you use, so stick to one device if you can.\n\nGood luck with your prep.`)}
+  catch(x){$("msg").className="small err";$("msg").textContent=x==="network"?"Couldn't load the study data. Check your connection and try again.":"Something went wrong: "+x}
+  $("go").disabled=false};
+$("again").onclick=()=>{$("done").hidden=true;$("f").hidden=false;$("u").value="";$("e").value="";$("msg").textContent="";$("u").focus()};
+</script>
+</body></html>
